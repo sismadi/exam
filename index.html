@@ -1,0 +1,308 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Ujian Online - AI Proctoring System</title>
+    <style>
+        /* CSS Dasar */
+        body { 
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; 
+            display: flex; 
+            flex-direction: column; 
+            align-items: center; 
+            padding: 20px; 
+            background-color: #f4f7f6;
+            color: #333;
+        }
+        #ujian-container { 
+            width: 95%; 
+            max-width: 1200px; 
+            display: flex; 
+            gap: 25px; 
+            background: #fff;
+            padding: 25px;
+            border-radius: 12px;
+            box-shadow: 0 4px 15px rgba(0, 0, 0, 0.1);
+        }
+        #soal-area { 
+            flex: 3; 
+            border-right: 1px solid #eee; 
+            padding-right: 25px; 
+        }
+        #proctor-area { 
+            flex: 1.5; 
+            display: flex; 
+            flex-direction: column; 
+            gap: 15px; 
+        }
+        #video-feed { 
+            width: 100%; 
+            max-width: 300px;
+            height: auto;
+            border: 4px solid #007bff; 
+            border-radius: 8px;
+            background-color: #000;
+        }
+        .status-box {
+            background-color: #f9f9f9;
+            padding: 10px;
+            border-radius: 6px;
+            border-left: 5px solid #ccc;
+        }
+        .deteksi-status { 
+            padding: 10px; 
+            margin-top: 5px; 
+            border-radius: 6px; 
+            font-weight: bold; 
+            text-align: center;
+            transition: all 0.3s ease;
+        }
+        .aman { background-color: #d4edda; color: #155724; border: 1px solid #c3e6cb; }
+        .peringatan { background-color: #fff3cd; color: #856404; border: 1px solid #ffeeba; animation: flash-warning 1s infinite alternate; }
+        .curang { background-color: #f8d7da; color: #721c24; border: 1px solid #f5c6cb; animation: flash-danger 0.5s infinite alternate; }
+
+        @keyframes flash-warning { from { opacity: 1; } to { opacity: 0.7; } }
+        @keyframes flash-danger { from { transform: scale(1.02); } to { transform: scale(1); } }
+
+        button {
+            padding: 10px 15px;
+            border: none;
+            border-radius: 6px;
+            cursor: pointer;
+            background-color: #007bff;
+            color: white;
+            font-size: 16px;
+            margin-top: 10px;
+        }
+        button:hover { background-color: #0056b3; }
+        textarea { width: 100%; padding: 10px; border: 1px solid #ccc; border-radius: 4px; }
+        #log-aktivitas { max-height: 200px; overflow-y: auto; background: #f0f0f0; padding: 10px; border-radius: 4px; font-size: 12px; }
+    </style>
+</head>
+<body>
+    <h1>Ujian Online - Proyek Skripsi</h1>
+    <p>Pastikan kamera dan mikrofon Anda berfungsi dengan baik.</p>
+    
+    <div id="ujian-container">
+        <div id="soal-area">
+            <h2>Soal Ujian Esai (Waktu: 15:00)</h2>
+            <p>Jelaskan konsep arsitektur **MVCS** (Model-View-Controller-Service) dan bagaimana Microservice "AI-Proctor" dapat diintegrasikan secara efektif ke dalam lapisan **Service** untuk menjaga skalabilitas sistem.</p>
+            
+            <label for="jawaban">Jawaban Anda:</label>
+            <textarea id="jawaban" placeholder="Tulis jawaban Anda di sini..." rows="12"></textarea>
+            
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-top: 15px;">
+                <h3 id="timer">Waktu Tersisa: **15:00**</h3>
+                <button onclick="kirimJawaban()" id="btn-kirim">Kirim Jawaban & Selesai</button>
+            </div>
+        </div>
+
+        <div id="proctor-area">
+            <h3>Monitoring Real-time (AI Proctor)</h3>
+            
+            <video id="video-feed" autoplay muted playsinline></video>
+            
+            <div id="status-kamera" class="status-box">
+                <h4>Status Gerakan:</h4>
+                <div id="status-gerakan" class="deteksi-status aman">STATUS: Menunggu Aktivasi ⏸️</div>
+            </div>
+
+            <div id="status-mikrofon" class="status-box">
+                <h4>Status Suara Anomali:</h4>
+                <div id="status-suara" class="deteksi-status aman">STATUS: Menunggu Aktivasi ⏸️</div>
+            </div>
+
+            <h4>Log Deteksi Aktivitas:</h4>
+            <div id="log-aktivitas"></div>
+        </div>
+    </div>
+
+    <script>
+        // ======================================================================
+        // LAPISAN CONTROLLER (JAVASCRIPT)
+        // Menangani Media, Timer, dan Komunikasi Service (Simulasi)
+        // ======================================================================
+
+        // --- Konfigurasi Teknis ---
+        const SERVICE_URL = "http://localhost:8000/api/ai-proctor/analyze"; // Endpoint Microservice (SIMULASI)
+        const FRAME_RATE = 1; // Analisis frame setiap 1 detik
+        const AUDIO_CHUNK_DURATION = 5; // Analisis audio setiap 5 detik
+        const EXAM_DURATION = 15 * 60; // 15 menit dalam detik
+
+        // --- DOM Elements ---
+        const videoFeed = document.getElementById('video-feed');
+        const statusGerakan = document.getElementById('status-gerakan');
+        const statusSuara = document.getElementById('status-suara');
+        const logAktivitas = document.getElementById('log-aktivitas');
+        const timerElement = document.getElementById('timer');
+        
+        // --- Variabel Kontrol ---
+        let mediaStream = null;
+        let examTimer = EXAM_DURATION;
+        let timerInterval = null;
+        let videoInterval = null;
+        let audioInterval = null;
+
+        // --- A. Inisialisasi Media (Kamera & Mikrofon) ---
+        async function initMedia() {
+            try {
+                // Minta akses kamera dan mikrofon
+                mediaStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
+                videoFeed.srcObject = mediaStream;
+                
+                logActivity("Akses media berhasil. Ujian dimulai.");
+                statusGerakan.textContent = "STATUS: Aman ✅";
+                statusSuara.textContent = "STATUS: Aman ✅";
+                statusGerakan.classList.remove('peringatan', 'curang'); // Reset
+                statusSuara.classList.remove('peringatan', 'curang'); // Reset
+                
+                // Mulai Proctoring & Timer
+                startExamTimer();
+                videoFeed.onloadedmetadata = startProctoring;
+
+            } catch (err) {
+                console.error("Error mengakses media: ", err);
+                logActivity(`[ERROR] Akses media gagal. Ujian dibatalkan. (${err.name})`);
+                alert("Akses kamera dan mikrofon diperlukan. Mohon izinkan dan coba lagi.");
+            }
+        }
+
+        // --- B. Fungsi Ujian & Timer ---
+        function startExamTimer() {
+            timerInterval = setInterval(() => {
+                examTimer--;
+                const minutes = Math.floor(examTimer / 60);
+                const seconds = examTimer % 60;
+                timerElement.innerHTML = `Waktu Tersisa: **${minutes.toString().padStart(2, '0')}:${seconds.toString().padStart(2, '0')}**`;
+
+                if (examTimer <= 0) {
+                    clearInterval(timerInterval);
+                    kirimJawaban(true); // Kirim otomatis
+                } else if (examTimer === 60) {
+                    logActivity("[PERINGATAN] Waktu tersisa 1 menit.");
+                }
+            }, 1000);
+        }
+
+        function kirimJawaban(otomatis = false) {
+            stopProctoring();
+            
+            const message = otomatis ? 
+                "Waktu habis! Jawaban Anda telah dikirim secara otomatis." : 
+                "Jawaban terkirim! Terima kasih telah mengikuti ujian.";
+            
+            alert(message);
+            // Di sini, data ujian dan log kecurangan akan dikirim ke Model Layer (Backend)
+            document.getElementById('btn-kirim').disabled = true;
+        }
+
+
+        // --- C. Kontrol Proctoring ---
+        function startProctoring() {
+            // 1. Mulai Pengiriman Frame Video
+            videoInterval = setInterval(analyzeFrame, 1000 / FRAME_RATE);
+            // 2. Mulai Pengiriman Audio
+            audioInterval = setInterval(analyzeAudio, AUDIO_CHUNK_DURATION * 1000);
+            logActivity("Proctoring aktif (Gerak: " + FRAME_RATE + "fps, Suara: " + AUDIO_CHUNK_DURATION + "s)");
+        }
+
+        function stopProctoring() {
+            clearInterval(timerInterval);
+            clearInterval(videoInterval);
+            clearInterval(audioInterval);
+            if (mediaStream) {
+                mediaStream.getTracks().forEach(track => track.stop());
+            }
+            logActivity("Proctoring dihentikan.");
+        }
+
+
+        // --- D. Frame Analysis (Pengiriman Frame Video) ---
+        function analyzeFrame() {
+            // Gunakan canvas untuk mengambil frame dari video feed
+            const canvas = document.createElement('canvas');
+            canvas.width = videoFeed.videoWidth;
+            canvas.height = videoFeed.videoHeight;
+            const ctx = canvas.getContext('2d');
+            ctx.drawImage(videoFeed, 0, 0, canvas.width, canvas.height);
+            
+            // Konversi frame ke base64 (payload untuk Service)
+            const frameBase64 = canvas.toDataURL('image/jpeg', 0.8);
+
+            // Kirim ke Service Layer
+            sendToProctorService({ type: 'video', data: frameBase64, timestamp: Date.now() })
+                .then(response => {
+                    updateStatus(statusGerakan, response.motion_detected, "Gerakan", response.latency);
+                });
+        }
+
+        // --- E. Audio Analysis (Simulasi Pengiriman Audio) ---
+        function analyzeAudio() {
+            // Implementasi nyata memerlukan Web Audio API/MediaRecorder untuk mendapatkan chunk audio.
+            // Di sini kita hanya mensimulasikan data
+            const audioData = "simulated_audio_chunk"; 
+            
+            sendToProctorService({ type: 'audio', data: audioData, duration: AUDIO_CHUNK_DURATION })
+                .then(response => {
+                    // Gunakan 'anomaly_detected' untuk suara
+                    updateStatus(statusSuara, response.anomaly_detected, "Suara");
+                });
+        }
+
+        // --- F. Komunikasi ke Service Layer (Simulasi Fetch) ---
+        async function sendToProctorService(payload) {
+            try {
+                // --- INI HANYA SIMULASI RESPON DARI BACKEND PYTHON AI-PROCTOR ---
+                const start = performance.now();
+                await new Promise(resolve => setTimeout(resolve, Math.random() * 50 + 50)); // Latensi simulasi 50-100ms
+
+                let detected = Math.random() < 0.08; // 8% chance of detection
+
+                const data = {};
+                if (payload.type === 'video') {
+                    // Deteksi gerakan (misal: melihat ke samping, menoleh)
+                    data.motion_detected = detected;
+                    data.latency = Math.round(performance.now() - start);
+                } else if (payload.type === 'audio') {
+                    // Deteksi anomali suara (misal: bisikan, suara bising tinggi)
+                    data.anomaly_detected = detected;
+                }
+                return data;
+
+            } catch (error) {
+                console.error("Gagal berkomunikasi dengan AI-Proctor Service:", error);
+                return {}; 
+            }
+        }
+
+        // --- G. Pembaruan UI & Logging ---
+        function updateStatus(element, isDetected, jenis, latency = null) {
+            let className = 'aman';
+            let text = `STATUS: Aman ✅`;
+            
+            if (isDetected) {
+                className = 'curang';
+                text = `STATUS: DETEKSI CURANG! 🚨 (${jenis})`;
+                logActivity(`${jenis} Terdeteksi (${latency ? latency + 'ms' : 'Audio'})`);
+            }
+            
+            element.className = `deteksi-status ${className}`;
+            element.textContent = text + (latency !== null ? ` (Latensi: ${latency}ms)` : '');
+        }
+
+        function logActivity(message) {
+            const logEntry = document.createElement('p');
+            logEntry.textContent = `[${new Date().toLocaleTimeString('id-ID')}] ${message}`;
+            logAktivitas.prepend(logEntry);
+            // Batasi log
+            while (logAktivitas.children.length > 50) {
+                logAktivitas.removeChild(logAktivitas.lastChild);
+            }
+        }
+
+        // --- START POINT APLIKASI ---
+        window.onload = initMedia;
+    </script>
+</body>
+</html>
